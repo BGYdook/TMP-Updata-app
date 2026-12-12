@@ -1,7 +1,7 @@
 {
   "name": "tmp-file-mirror",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "TMP&HMP 文件更新软件",
   "author": "BGYdook",
   "type": "module",
