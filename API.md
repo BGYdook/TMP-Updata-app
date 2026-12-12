@@ -1,6 +1,8 @@
-# TMP File Mirror API
+# TMP&HMP更新软件 API
 
-TMP 更新工具使用公开的 TMP File Mirror 服务获取文件清单和文件内容。
+软件使用公开的 TMP File Mirror 与 HaulMP File Mirror 服务获取文件清单和文件内容。
+
+HMP 文件使用独立的 HaulMP File Mirror 服务。其清单地址为 `https://hmplistoss.bgydook.cn/api/hmp/files`，下载地址为 `https://hmplistoss.bgydook.cn/files/{filePath}?v={sha256}`。HMP 清单中的 `md5` 字段实际为 SHA-256，客户端会按 64 位校验值计算和验证。
 
 ## 基础地址
 
@@ -47,7 +49,7 @@ Accept: application/json
 GET /files/{filePath}?v={md5}
 ```
 
-路径中的每一段必须进行 URL 编码。`v` 参数使用清单里的 MD5，用于缓存失效和版本校验。
+路径中的每一段必须进行 URL 编码。`v` 参数使用清单里的校验值，用于缓存失效和版本校验。
 
 示例：
 
@@ -68,4 +70,4 @@ https://tmplistoss.bgydook.cn/files/base.scs?v=0123456789abcdef0123456789abcdef
 
 ## 兼容说明
 
-接口不需要登录令牌。请控制请求频率，不要批量抓取超出实际更新需要的文件。下载后的文件由客户端使用 MD5 再次校验。
+接口不需要登录令牌。请控制请求频率，不要批量抓取超出实际更新需要的文件。下载后的 TMP 文件使用 MD5 再次校验，HMP 文件使用 SHA-256 再次校验。

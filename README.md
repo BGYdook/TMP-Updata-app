@@ -1,21 +1,25 @@
-# TMP 更新工具
+# TMP&HMP更新软件
 
-基于 [TMP File Mirror API](https://tmplistoss.bgydook.cn/docs/) 的本地客户端文件更新工具。
+基于 TMP File Mirror 与 HaulMP File Mirror 的本地文件更新软件。
 
-公开 API 文档：<https://tmplistoss.bgydook.cn/docs/>。项目内的接口说明见 [API.md](API.md)。
+软件内置 TMP 和 HMP 两个更新源。TMP 使用 `https://tmplistoss.bgydook.cn/api/tmp/files`，HMP 使用 `https://hmplistoss.bgydook.cn/api/hmp/files`。切换到 HMP 后选择 HaulMP 文件目录，软件会按清单中的相对路径写入 `.hmpk` 等文件，并使用 SHA-256 校验。
+
+桌面版切换到 HMP 后会自动检测 `%LOCALAPPDATA%\HaulMP`，也就是 `C:\Users\<用户名>\AppData\Local\HaulMP`。
+
+公开 API 文档：<https://tmplistoss.bgydook.cn/docs/>、<https://hmplistoss.bgydook.cn/docs/>。项目内的接口说明见 [API.md](API.md)。
 
 ## 功能
 
 - 拉取远端文件清单并按系统、欧卡、美卡筛选
-- 比较本地文件大小与 MD5，自动标记缺失、过期和最新文件
+- 比较本地文件大小与校验值，TMP 使用 MD5，HMP 使用 SHA-256
 - 流式下载，显示当前文件、总进度、下载速度、剩余时间和校验/安装阶段
 - 网络中断、服务端限流或校验失败时自动重试两次；失败文件可一键重试
 - 下载中断后保留 `.part` 临时文件，支持断点续传；桌面版支持暂停和继续
 - 支持强制修复模式，重新下载并校验清单中的全部文件
-- 下载后强制 MD5 校验
+- 下载后强制校验，TMP 使用 MD5，HMP 使用 SHA-256
 - 用临时文件安装，并在覆盖前保留最近三次可恢复的本地备份
 - 关于界面提供备份回滚、旧备份清理和 TMP API 网络诊断
-- 本地目录授权与 MD5 指纹缓存，减少重复计算
+- 本地目录授权与校验值指纹缓存，减少重复计算
 - 支持批量更新、取消、单文件重试和错误提示
 - 桌面版自动读取 TruckersMP 的 `launcher-options.json`，启动时自动扫描
 - 每 5 分钟自动重新检测客户端目录和文件差异，可随时关闭

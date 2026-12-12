@@ -1,6 +1,6 @@
 {
   "appId": "cn.tmpsync.updater",
-  "productName": "TMP更新工具",
+  "productName": "TMP&HMP更新软件",
   "asar": true,
   "npmRebuild": false,
   "electronFuses": {
@@ -42,6 +42,6 @@
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "TMP 更新工具"
+    "shortcutName": "TMP&HMP更新软件"
   }
 }

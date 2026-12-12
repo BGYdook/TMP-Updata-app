@@ -2,11 +2,20 @@ import type { TmpApiResponse, TmpFile } from "../types";
 
 export const DEFAULT_API_BASE = "https://tmplistoss.bgydook.cn";
 export const BACKUP_API_BASE = "https://tmplistoss.lvyevtc.cn";
+export const HMP_API_BASE = "https://hmplistoss.bgydook.cn";
+
+export type ApiSource = "tmp" | "hmp";
+
+export function manifestPath(baseUrl: string): string {
+  const hostname = new URL(`${normalizeBaseUrl(baseUrl)}/`).hostname.toLowerCase();
+  return hostname === "hmplistoss.bgydook.cn" ? "/api/hmp/files" : "/api/tmp/files";
+}
+
 export function normalizeBaseUrl(value: string): string {
   return value.trim().replace(/\/+$/, "");
 }
 
-export async function fetchTmpFiles(
+export async function fetchFiles(
   baseUrl: string,
   signal?: AbortSignal,
 ): Promise<TmpFile[]> {
@@ -15,7 +24,7 @@ export async function fetchTmpFiles(
     throw new Error("接口地址必须以 http:// 或 https:// 开头");
   }
 
-  const response = await fetch(`${base}/api/tmp/files`, {
+  const response = await fetch(`${base}${manifestPath(base)}`, {
     method: "GET",
     headers: { Accept: "application/json" },
     cache: "no-store",
@@ -50,8 +59,8 @@ export async function selectFastestTmpBaseUrl(
     return await Promise.any(
       baseUrls.map(async (baseUrl, index) => {
         const startedAt = performance.now();
-        const files = await fetchTmpFiles(baseUrl, controllers[index].signal);
-        if (!files.length) throw new Error("TMP 文件清单为空");
+        const files = await fetchFiles(baseUrl, controllers[index].signal);
+        if (!files.length) throw new Error("文件清单为空");
         return {
           baseUrl: normalizeBaseUrl(baseUrl),
           sourceName: index === 0 ? "主源" : "备用源",
@@ -64,13 +73,16 @@ export async function selectFastestTmpBaseUrl(
   }
 }
 
+export const fetchTmpFiles = fetchFiles;
+export const selectFastestBaseUrl = selectFastestTmpBaseUrl;
+
 function deduplicateFiles(files: TmpFile[]): TmpFile[] {
   const unique = new Map<string, TmpFile>();
   for (const file of files) {
     if (
       file &&
       typeof file.filePath === "string" &&
-      typeof file.md5 === "string" &&
+      /^[a-f0-9]{32}(?:[a-f0-9]{32})?$/i.test(String(file.md5 || "")) &&
       Number.isFinite(file.fileSize)
     ) {
       unique.set(normalizeRemotePath(file.filePath), file);
@@ -103,7 +115,7 @@ export function buildDownloadUrl(baseUrl: string, file: TmpFile): string {
     url = new URL(`/files/${encodedPath}`, `${base}/`);
   }
 
-  // The API requires the MD5 version parameter for cache-safe downloads.
+  // Both services require the manifest checksum as the cache-busting version parameter.
   if (!url.searchParams.get("v")) {
     url.searchParams.set("v", file.md5);
   }

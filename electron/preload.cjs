@@ -2,16 +2,20 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const api = Object.freeze({
   isDesktop: true,
-  detectInstallPath: () => ipcRenderer.invoke("tmp:detect-install"),
-  chooseInstallPath: () => ipcRenderer.invoke("tmp:choose-install"),
+  detectInstallPath: (options) => ipcRenderer.invoke("tmp:detect-install", { source: options?.source === "hmp" ? "hmp" : "tmp" }),
+  chooseInstallPath: (options) => ipcRenderer.invoke("tmp:choose-install", { source: options?.source === "hmp" ? "hmp" : "tmp" }),
   scan: (options) =>
     ipcRenderer.invoke("tmp:scan", {
       installPath: String(options?.installPath || ""),
+      source: options?.source === "hmp" ? "hmp" : "tmp",
     }),
   update: (options) =>
     ipcRenderer.invoke("tmp:update", {
       installPath: String(options?.installPath || ""),
-      paths: Array.isArray(options?.paths) ? options.paths.slice(0, 500) : [],
+      source: options?.source === "hmp" ? "hmp" : "tmp",
+      paths: Array.isArray(options?.paths)
+        ? options.paths.slice(0, options?.source === "hmp" ? 5000 : 500)
+        : [],
       forceRepair: options?.forceRepair === true,
     }),
   cancelUpdate: () => ipcRenderer.invoke("tmp:cancel-update"),
@@ -21,9 +25,10 @@ const api = Object.freeze({
   restoreBackup: (options) => ipcRenderer.invoke("tmp:restore-backup", {
     installPath: String(options?.installPath || ""),
     id: String(options?.id || ""),
+    source: options?.source === "hmp" ? "hmp" : "tmp",
   }),
   cleanupBackups: (installPath) => ipcRenderer.invoke("tmp:cleanup-backups", String(installPath || "")),
-  diagnoseNetwork: () => ipcRenderer.invoke("tmp:diagnose-network"),
+  diagnoseNetwork: (options) => ipcRenderer.invoke("tmp:diagnose-network", { source: options?.source === "hmp" ? "hmp" : "tmp" }),
   getBackgroundMode: () => ipcRenderer.invoke("tmp:get-background"),
   setBackgroundMode: (enabled) => ipcRenderer.invoke("tmp:set-background", enabled === true),
   exportDiagnostics: (snapshot) => ipcRenderer.invoke("tmp:export-diagnostics", snapshot),

@@ -3,7 +3,7 @@ import {
   ensureParentDirectories,
   removeEntryIfExists,
 } from "./local-files";
-import { createMd5Hasher } from "./hash";
+import { checksumAlgorithm, createChecksumHasher } from "./hash";
 
 export interface DownloadCallbacks {
   onProgress?: (transferred: number, total: number, bytesPerSecond: number) => void;
@@ -93,7 +93,7 @@ export async function downloadAndInstall(
     if (total > 400 * 1024 * 1024) throw new Error("文件超过 400 MB 安全上限");
     const reader = response.body.getReader();
     const writer = await temporaryHandle.createWritable();
-    const hasher = createMd5Hasher();
+    const hasher = createChecksumHasher(file.md5);
     let transferred = 0;
     let lastTime = performance.now();
     let lastBytes = 0;
@@ -135,7 +135,7 @@ export async function downloadAndInstall(
     callbacks.onVerifying?.();
     const actualMd5 = hasher.digest();
     if (actualMd5.toLowerCase() !== file.md5.toLowerCase()) {
-      throw new Error("MD5 校验失败，文件可能不完整");
+      throw new Error(`${checksumAlgorithm(file.md5) === "sha256" ? "SHA-256" : "MD5"} 校验失败，文件可能不完整`);
     }
     break;
     } catch (error) {

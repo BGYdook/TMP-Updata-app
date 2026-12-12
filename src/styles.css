@@ -479,6 +479,49 @@ button:disabled {
 .heading-actions {
   display: flex;
   gap: 9px;
+  align-items: center;
+}
+
+.source-picker {
+  display: grid;
+  gap: 4px;
+  color: #68717b;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.source-switch {
+  display: inline-flex;
+  min-height: 44px;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid #dbdad4;
+  border-radius: 10px;
+  background: #f5f4ef;
+}
+
+.source-switch button {
+  min-width: 116px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  color: #727982;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.source-switch button.active {
+  color: #fff;
+  background: #f15b35;
+  box-shadow: 0 3px 9px rgba(241, 91, 53, 0.24);
+}
+
+.source-switch button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .button {
@@ -2706,6 +2749,23 @@ html[data-theme="dark"] .button.secondary:hover:not(:disabled) {
   background: #222a33;
 }
 
+html[data-theme="dark"] .source-switch {
+  border-color: #303944;
+  background: #1a2027;
+}
+
+html[data-theme="dark"] .source-picker {
+  color: #9aa4ae;
+}
+
+html[data-theme="dark"] .source-switch button {
+  color: #89939e;
+}
+
+html[data-theme="dark"] .source-switch button.active {
+  color: #fff;
+}
+
 html[data-theme="dark"] .directory-button svg:last-child {
   color: #7b8691;
 }
@@ -3295,6 +3355,16 @@ html[data-theme="dark"] .confirm-warning {
   .heading-actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
+  }
+
+  .source-switch {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+
+  .source-picker {
+    grid-column: 1 / -1;
+    justify-items: center;
   }
 
   .heading-actions .button {

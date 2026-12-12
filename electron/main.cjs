@@ -16,6 +16,7 @@ const {
 const path = require("node:path");
 const crypto = require("node:crypto");
 const fsp = require("node:fs/promises");
+const { spawn } = require("node:child_process");
 const { TmpUpdateManager } = require(
   app.isPackaged ? "./tmp-update.release.cjs" : "./tmp-update.cjs",
 );
@@ -23,6 +24,7 @@ const { TmpUpdateManager } = require(
 const DEV_URL = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
 const TMP_API_BASE = "https://tmplistoss.bgydook.cn";
 const TMP_API_BACKUP_BASE = "https://tmplistoss.lvyevtc.cn";
+const HMP_API_BASE = "https://hmplistoss.bgydook.cn";
 const CNB_REPO_SLUG = "BGYdook/TMP-Updata-app";
 const CNB_RELEASES_URL = `https://cnb.cool/${CNB_REPO_SLUG}/-/releases/latest`;
 const CNB_RELEASE_ORIGIN = "https://cnb.cool";
@@ -79,9 +81,9 @@ function showWindow() {
 function setupTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, "..", app.isPackaged ? "dist" : "public", "app-icon.png"));
   tray = new Tray(icon.resize({ width: 16, height: 16 }));
-  tray.setToolTip("TMP 更新工具");
+  tray.setToolTip("TMP&HMP更新软件");
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: "打开 TMP 更新工具", click: showWindow },
+    { label: "打开 TMP&HMP更新软件", click: showWindow },
     { type: "separator" },
     { label: "退出", click: () => { quitting = true; app.quit(); } },
   ]));
@@ -202,7 +204,7 @@ async function createWindow() {
     minHeight: 640,
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e1217" : "#f3f1ec",
-    title: "TMP 更新工具",
+    title: "TMP&HMP更新软件",
     icon: path.join(
       __dirname,
       "..",
@@ -311,18 +313,20 @@ async function registerAppProtocol() {
   });
 }
 
-ipcMain.handle("tmp:detect-install", async (event) => {
+ipcMain.handle("tmp:detect-install", async (event, options) => {
   assertTrustedSender(event);
-  const result = await getTmpUpdate().detectInstallPath();
+  const source = options?.source === "hmp" ? "hmp" : "tmp";
+  const result = await getTmpUpdate().detectInstallPath(source);
   if (result.ok && result.installPath) trustInstallPath(result.installPath);
   return result;
 });
 
-ipcMain.handle("tmp:choose-install", async (event) => {
+ipcMain.handle("tmp:choose-install", async (event, options) => {
   assertTrustedSender(event);
   if (!mainWindow) return { ok: false, message: "窗口尚未就绪" };
+  const isHmp = options?.source === "hmp";
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: "选择 TruckersMP 的 installation 文件夹",
+    title: isHmp ? "选择 HaulMP 文件目录" : "选择 TruckersMP 的 installation 文件夹",
     properties: ["openDirectory"],
     buttonLabel: "选择此目录",
   });
@@ -330,15 +334,13 @@ ipcMain.handle("tmp:choose-install", async (event) => {
     return { ok: false, cancelled: true, message: "未选择目录" };
   }
   try {
-    const installPath = await getTmpUpdate().validateInstallPath(
-      result.filePaths[0],
-    );
+    const installPath = await getTmpUpdate().validateInstallPath(result.filePaths[0], isHmp ? HMP_API_BASE : TMP_API_BASE);
     trustInstallPath(installPath);
     return {
       ok: true,
       installPath,
       launcherConfig: "",
-      message: "已选择 TruckersMP 安装目录",
+      message: isHmp ? "已选择 HaulMP 文件目录" : "已选择 TruckersMP 安装目录",
     };
   } catch (error) {
     return {
@@ -354,9 +356,10 @@ ipcMain.handle("tmp:scan", async (event, options) => {
     if (!options || typeof options !== "object")
       throw new Error("扫描参数无效");
     const installPath = requireTrustedInstallPath(options.installPath);
+    const baseUrl = options.source === "hmp" ? HMP_API_BASE : TMP_API_BASE;
     const result = await getTmpUpdate().scan({
       installPath,
-      baseUrl: TMP_API_BASE,
+      baseUrl,
       force: true,
     });
     if (result.ok) {
@@ -364,7 +367,7 @@ ipcMain.handle("tmp:scan", async (event, options) => {
       const pending = result.files.filter((file) => file.state === "missing" || file.state === "outdated");
       const signature = pending.map((file) => `${file.filePath}:${file.md5}`).sort().join("|");
       if (signature && signature !== lastPendingSignature && mainWindow && !mainWindow.isVisible()) {
-        notify("发现 TMP 更新", `${pending.length} 个文件需要更新，点击查看。`);
+        notify(`发现 ${options.source === "hmp" ? "HMP" : "TMP"} 更新`, `${pending.length} 个文件需要更新，点击查看。`);
       }
       lastPendingSignature = signature;
     }
@@ -372,7 +375,7 @@ ipcMain.handle("tmp:scan", async (event, options) => {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (mainWindow && !mainWindow.isVisible() && message !== lastCheckError) {
-      notify("TMP 检测失败", message.slice(0, 160));
+      notify("更新检测失败", message.slice(0, 160));
       lastCheckError = message;
     }
     return {
@@ -387,7 +390,7 @@ ipcMain.handle("tmp:report-check-error", (event, reason) => {
   assertTrustedSender(event);
   const message = String(reason || "连接更新服务失败").slice(0, 160);
   if (mainWindow && !mainWindow.isVisible() && message !== lastCheckError) {
-    notify("TMP 检测失败", message);
+    notify("更新检测失败", message);
   }
   lastCheckError = message;
 });
@@ -402,28 +405,31 @@ ipcMain.handle("tmp:update", async (event, options) => {
     ) {
       throw new Error("更新参数无效");
     }
+    const maxPaths = options.source === "hmp" ? 5000 : 500;
     if (
       options.paths.length === 0 ||
-      options.paths.length > 500 ||
+      options.paths.length > maxPaths ||
       options.paths.some((item) => typeof item !== "string")
     ) {
       throw new Error("更新文件选择无效");
     }
     const installPath = requireTrustedInstallPath(options.installPath);
+    const isHmp = options.source === "hmp";
+    const baseUrl = isHmp ? HMP_API_BASE : TMP_API_BASE;
     const result = await getTmpUpdate().update({
       installPath,
-      baseUrl: TMP_API_BASE,
-      baseUrls: [TMP_API_BASE, TMP_API_BACKUP_BASE],
+      baseUrl,
+      baseUrls: isHmp ? [HMP_API_BASE] : [TMP_API_BASE, TMP_API_BACKUP_BASE],
       paths: [...new Set(options.paths)],
       forceRepair: options.forceRepair === true,
     });
     if (mainWindow && !mainWindow.isVisible()) {
-      notify(result.failed ? "TMP 更新需要处理" : result.cancelled ? "TMP 更新已取消" : "TMP 更新完成", result.message);
+      notify(result.failed ? "更新需要处理" : result.cancelled ? "更新已取消" : "更新完成", result.message);
     }
     return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (mainWindow && !mainWindow.isVisible()) notify("TMP 更新失败", message.slice(0, 160));
+    if (mainWindow && !mainWindow.isVisible()) notify("更新失败", message.slice(0, 160));
     return {
       ok: false,
       updated: 0,
@@ -458,7 +464,11 @@ ipcMain.handle("tmp:restore-backup", async (event, options) => {
   assertTrustedSender(event);
   try {
     const installPath = requireTrustedInstallPath(String(options?.installPath || ""));
-    return await getTmpUpdate().restoreBackup(installPath, String(options?.id || ""));
+    return await getTmpUpdate().restoreBackup(
+      installPath,
+      String(options?.id || ""),
+      options?.source === "hmp" ? HMP_API_BASE : TMP_API_BASE,
+    );
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
@@ -474,10 +484,10 @@ ipcMain.handle("tmp:cleanup-backups", async (event, installPath) => {
   }
 });
 
-ipcMain.handle("tmp:diagnose-network", async (event) => {
+ipcMain.handle("tmp:diagnose-network", async (event, options) => {
   assertTrustedSender(event);
   try {
-    return await getTmpUpdate().diagnose(TMP_API_BASE);
+    return await getTmpUpdate().diagnose(options?.source === "hmp" ? HMP_API_BASE : TMP_API_BASE);
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
@@ -579,12 +589,19 @@ ipcMain.handle("tmp:install-app-update", async (event) => {
     try {
       partialSize = (await fsp.stat(temporary)).size;
     } catch { partialSize = 0; }
-    const downloadHeaders = { Accept: "application/octet-stream", "User-Agent": "TMP-File-Mirror-Desktop" };
+    let downloadHeaders = { Accept: "application/octet-stream", "User-Agent": "TMP-File-Mirror-Desktop" };
     if (partialSize > 0) downloadHeaders.Range = `bytes=${partialSize}-`;
-    let response = await net.fetch(latest.downloadUrl, {
-      headers: downloadHeaders,
-      cache: "no-cache",
-    });
+    let response;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      response = await net.fetch(latest.downloadUrl, {
+        headers: downloadHeaders,
+        cache: "no-cache",
+      });
+      if (response.status !== 416 || partialSize <= 0) break;
+      partialSize = 0;
+      downloadHeaders = { Accept: "application/octet-stream", "User-Agent": "TMP-File-Mirror-Desktop" };
+      await fsp.rm(temporary, { force: true });
+    }
     if (!response.ok || !response.body) throw new Error(`下载更新安装包失败（HTTP ${response.status}）`);
     const resumed = partialSize > 0 && response.status === 206 && String(response.headers.get("content-range") || "").startsWith(`bytes ${partialSize}-`);
     if (partialSize > 0 && !resumed) {
@@ -656,6 +673,10 @@ ipcMain.handle("tmp:install-app-update", async (event) => {
       }
       await fsp.rm(installer, { force: true });
       await fsp.rename(temporary, installer);
+      const installedStat = await fsp.stat(installer);
+      if (!installedStat.isFile() || installedStat.size === 0) {
+        throw new Error("更新安装包保存失败");
+      }
       if (checksumVerified) sendProgress("done", "安装包已通过 SHA-256 校验，正在启动安装程序…");
     } catch (error) {
       await handle.close().catch(() => undefined);
@@ -667,10 +688,19 @@ ipcMain.handle("tmp:install-app-update", async (event) => {
       if (progressTimer) clearInterval(progressTimer);
     }
     sendProgress("done", "安装包下载完成，正在启动安装程序…");
-    const launchError = await shell.openPath(installer);
+    let launchError = await shell.openPath(installer);
+    if (launchError) {
+      try {
+        const child = spawn(installer, [], { detached: true, stdio: "ignore", windowsHide: false });
+        child.unref();
+        launchError = "";
+      } catch (error) {
+        launchError = error instanceof Error ? error.message : String(error);
+      }
+    }
     if (launchError) throw new Error(`无法启动更新安装包：${launchError}`);
     quitting = true;
-    setTimeout(() => app.quit(), 250);
+    setTimeout(() => app.quit(), 1000);
     return { ok: true, message: `已下载 v${latest.version} 安装包，正在启动安装程序` };
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
@@ -690,7 +720,8 @@ ipcMain.handle("tmp:open-external", async (event, value) => {
   const allowed = parsed.protocol === "https:" && (
     (parsed.origin === "https://github.com" && (pathName === repoPath || pathName.startsWith(`${repoPath}/releases`))) ||
     (parsed.origin === CNB_RELEASE_ORIGIN && (pathName === repoPath || pathName.startsWith(`${repoPath}/-/releases`))) ||
-    (parsed.origin === TMP_API_BASE && (pathName === "/docs" || pathName.startsWith("/docs/")))
+    (parsed.origin === TMP_API_BASE && (pathName === "/docs" || pathName.startsWith("/docs/"))) ||
+    (parsed.origin === HMP_API_BASE && (pathName === "/docs" || pathName.startsWith("/docs/")))
   );
   if (!allowed) throw new Error("外部链接不在允许范围内");
   const target = parsed.toString();
@@ -715,6 +746,7 @@ if (gotLock) {
             target.protocol === "tmp-app:" ||
             target.origin === TMP_API_BASE ||
             target.origin === TMP_API_BACKUP_BASE ||
+            target.origin === HMP_API_BASE ||
             target.origin === CNB_RELEASE_ORIGIN ||
             target.origin === CNB_CDN_ORIGIN ||
             target.origin === CNB_ASSET_ORIGIN ||
@@ -738,6 +770,12 @@ if (gotLock) {
             path.join(app.getPath("appData"), "..", "Local"),
           "TruckersMP",
           "launcher-options.json",
+        ),
+      ],
+      hmpInstallPaths: [
+        path.join(
+          process.env.LOCALAPPDATA || path.join(app.getPath("appData"), "..", "Local"),
+          "HaulMP",
         ),
       ],
       backupRoot: path.join(app.getPath("userData"), "backups"),

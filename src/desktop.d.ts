@@ -84,17 +84,19 @@ declare global {
 
   interface TmpDesktopApi {
     isDesktop: true;
-    detectInstallPath(): Promise<DesktopDetectionResult>;
-    chooseInstallPath(): Promise<DesktopDetectionResult>;
+    detectInstallPath(options?: { source?: "tmp" | "hmp" }): Promise<DesktopDetectionResult>;
+    chooseInstallPath(options?: { source?: "tmp" | "hmp" }): Promise<DesktopDetectionResult>;
     scan(options: {
       installPath: string;
       baseUrl: string;
+      source?: "tmp" | "hmp";
       force?: boolean;
     }): Promise<DesktopScanResult>;
     update(options: {
       installPath: string;
       baseUrl: string;
       baseUrls?: string[];
+      source?: "tmp" | "hmp";
       paths: string[];
       forceRepair?: boolean;
     }): Promise<DesktopUpdateResult>;
@@ -102,9 +104,9 @@ declare global {
     pauseUpdate(): Promise<{ ok: boolean; paused: boolean }>;
     resumeUpdate(): Promise<{ ok: boolean; paused: boolean }>;
     listBackups(installPath: string): Promise<{ ok: boolean; backups: DesktopBackup[] }>;
-    restoreBackup(options: { installPath: string; id: string }): Promise<{ ok: boolean; filePath?: string; message: string }>;
+    restoreBackup(options: { installPath: string; id: string; source?: "tmp" | "hmp" }): Promise<{ ok: boolean; filePath?: string; message: string }>;
     cleanupBackups(installPath: string): Promise<{ ok: boolean; removed?: number; remaining?: number; message?: string }>;
-    diagnoseNetwork(): Promise<DesktopNetworkDiagnostic>;
+    diagnoseNetwork(options?: { source?: "tmp" | "hmp" }): Promise<DesktopNetworkDiagnostic>;
     getBackgroundMode(): Promise<{ backgroundMode: boolean }>;
     setBackgroundMode(enabled: boolean): Promise<{ backgroundMode: boolean }>;
     exportDiagnostics(snapshot: {

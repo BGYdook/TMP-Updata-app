@@ -36,6 +36,22 @@ function normalizeBaseUrl(value) {
   return String(value || "https://tmplistoss.bgydook.cn").trim().replace(/\/+$/, "");
 }
 
+function isHmpBaseUrl(value) {
+  try {
+    return new URL(`${normalizeBaseUrl(value)}/`).hostname.toLowerCase() === "hmplistoss.bgydook.cn";
+  } catch {
+    return false;
+  }
+}
+
+function manifestPath(baseUrl) {
+  return isHmpBaseUrl(baseUrl) ? "/api/hmp/files" : "/api/tmp/files";
+}
+
+function checksumAlgorithm(checksum) {
+  return /^[a-f0-9]{64}$/i.test(String(checksum || "")) ? "sha256" : "md5";
+}
+
 function normalizeManifest(payload) {
   if (!payload || payload.code !== 200 || !Array.isArray(payload.data)) {
     throw new Error(payload?.msg || "接口返回了无效的文件清单");
@@ -45,7 +61,7 @@ function normalizeManifest(payload) {
       (file) =>
         file &&
         Number.isFinite(Number(file.fileSize)) &&
-        /^[a-f0-9]{32}$/i.test(String(file.md5 || "")) &&
+        /^[a-f0-9]{32}(?:[a-f0-9]{32})?$/i.test(String(file.md5 || "")) &&
         typeof file.filePath === "string" &&
         file.filePath.startsWith("/"),
     )
@@ -71,7 +87,7 @@ async function selectFastestBaseUrl(baseUrls, fetcher) {
   try {
     return await Promise.any(candidates.map(async (base, index) => {
       const startedAt = performance.now();
-      const requested = `${base}/api/tmp/files`;
+      const requested = `${base}${manifestPath(base)}`;
       const response = await fetcher(requested, {
         headers: { Accept: "application/json", "User-Agent": "TMP-File-Mirror-Desktop" },
         cache: "no-store",
@@ -83,7 +99,7 @@ async function selectFastestBaseUrl(baseUrls, fetcher) {
         throw new Error("文件清单请求被重定向到非受信任地址");
       }
       if (!normalizeManifest(await response.json()).length) {
-        throw new Error("TMP 文件清单为空");
+        throw new Error("文件清单为空");
       }
       return { baseUrl: base, sourceName: index === 0 ? "主源" : "备用源", latencyMs: Math.round(performance.now() - startedAt) };
     }));
@@ -161,14 +177,14 @@ function resolveDownloadUrl(baseUrl, file) {
   const url = new URL(file.downloadUrl || `/files${file.filePath}?v=${file.md5}`, base);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if ((!local && url.protocol !== "https:") || (url.origin !== base.origin && !local)) {
-    throw new Error("TMP 文件下载地址不在当前服务允许的域名内");
+    throw new Error("文件下载地址不在当前服务允许的域名内");
   }
   if (!url.searchParams.get("v")) url.searchParams.set("v", file.md5);
   return url.toString();
 }
 
-async function hashFile(filePath) {
-  const hash = crypto.createHash("md5");
+async function hashFile(filePath, algorithm = "md5") {
+  const hash = crypto.createHash(algorithm);
   const handle = await fsp.open(filePath, "r");
   const buffer = Buffer.allocUnsafe(1024 * 1024);
   try {
@@ -201,8 +217,9 @@ async function ensureGamesClosed() {
 }
 
 class TmpUpdateManager {
-  constructor({ configPaths, onProgress, fetcher, backupRoot }) {
+  constructor({ configPaths, hmpInstallPaths, onProgress, fetcher, backupRoot }) {
     this.configPaths = configPaths;
+    this.hmpInstallPaths = hmpInstallPaths || [];
     this.onProgress = onProgress;
     this.fetcher = fetcher || globalThis.fetch;
     this.backupRoot = backupRoot || path.join(process.cwd(), ".tmp-update-backups");
@@ -275,13 +292,14 @@ class TmpUpdateManager {
     await fsp.mkdir(path.dirname(backupPath), { recursive: true });
     await fsp.copyFile(target, backupPath);
     const sourceStat = await fsp.stat(target);
-    const sourceMd5 = await hashFile(target);
+    const sourceMd5 = await hashFile(target, checksumAlgorithm(file.md5));
     const entry = {
       id,
       installPath: path.resolve(installPath),
       filePath: file.filePath,
       backupPath,
       md5: sourceMd5,
+      algorithm: checksumAlgorithm(file.md5),
       size: sourceStat.size,
       createdAt: new Date().toISOString(),
     };
@@ -300,8 +318,8 @@ class TmpUpdateManager {
       .map(({ id, filePath, md5, size, createdAt }) => ({ id, filePath, md5, size, createdAt }));
   }
 
-  async restoreBackup(installPath, id) {
-    const resolved = await this.validateInstallPath(installPath);
+  async restoreBackup(installPath, id, baseUrl) {
+    const resolved = await this.validateInstallPath(installPath, baseUrl);
     const entries = await this.readBackupIndex();
     const entry = entries.find((item) => item.id === id && path.resolve(String(item.installPath || "")) === resolved);
     if (!entry) throw new Error("找不到要恢复的备份");
@@ -321,15 +339,20 @@ class TmpUpdateManager {
     }
     const temporary = `${target}.tmpup-restore-${crypto.randomUUID()}.part`;
     await fsp.copyFile(entry.backupPath, temporary);
-    const restoredMd5 = await hashFile(temporary);
+    const restoredMd5 = await hashFile(temporary, entry.algorithm || checksumAlgorithm(entry.md5));
     if (restoredMd5 !== String(entry.md5).toLowerCase()) {
       await fsp.rm(temporary, { force: true });
-      throw new Error("备份 MD5 校验失败，已拒绝恢复");
+      throw new Error("备份文件校验失败，已拒绝恢复");
     }
     await fsp.rm(target, { force: true });
     await fsp.rename(temporary, target);
     const installed = await fsp.stat(target);
-    this.hashCache.set(target, { mtimeMs: installed.mtimeMs, size: installed.size, md5: restoredMd5 });
+    this.hashCache.set(target, {
+      mtimeMs: installed.mtimeMs,
+      size: installed.size,
+      md5: restoredMd5,
+      algorithm: entry.algorithm || checksumAlgorithm(entry.md5),
+    });
     return { ok: true, filePath: entry.filePath, message: `已恢复 ${entry.filePath}` };
   }
 
@@ -360,7 +383,7 @@ class TmpUpdateManager {
   async diagnose(baseUrl) {
     const base = normalizeBaseUrl(baseUrl);
     const startedAt = Date.now();
-    const response = await this.fetcher(`${base}/api/tmp/files`, {
+    const response = await this.fetcher(`${base}${manifestPath(base)}`, {
       headers: { Accept: "application/json", "User-Agent": "TMP-Sync-Desktop" },
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
@@ -371,7 +394,33 @@ class TmpUpdateManager {
     return { ok: true, latencyMs, status: response.status, files: Array.isArray(payload?.data) ? payload.data.length : 0, message: `接口正常，延迟 ${latencyMs} ms` };
   }
 
-  async detectInstallPath() {
+  async detectInstallPath(source = "tmp") {
+    if (source === "hmp") {
+      const checked = [];
+      for (const candidate of this.hmpInstallPaths) {
+        checked.push(candidate);
+        try {
+          const installPath = await fsp.realpath(candidate);
+          const stat = await fsp.stat(installPath);
+          if (!stat.isDirectory()) continue;
+          return {
+            ok: true,
+            installPath,
+            launcherConfig: "",
+            message: "已自动检测到 HaulMP 文件目录",
+          };
+        } catch {
+          // Continue with the next known HaulMP directory.
+        }
+      }
+      return {
+        ok: false,
+        installPath: "",
+        launcherConfig: "",
+        checked,
+        message: "未找到 HaulMP 文件目录，请先启动 HaulMP 或手动选择目录",
+      };
+    }
     const checked = [];
     for (const configPath of this.configPaths) {
       checked.push(configPath);
@@ -408,38 +457,39 @@ class TmpUpdateManager {
     };
   }
 
-  async validateInstallPath(installPath) {
+  async validateInstallPath(installPath, baseUrl) {
     if (!installPath || !path.isAbsolute(installPath)) {
-      throw new Error("TruckersMP 安装目录无效");
+      throw new Error(isHmpBaseUrl(baseUrl) ? "HaulMP 安装目录无效" : "TruckersMP 安装目录无效");
     }
     const resolved = await fsp.realpath(installPath);
     const stat = await fsp.stat(resolved);
-    if (!stat.isDirectory()) throw new Error("TruckersMP 安装目录不是文件夹");
+    if (!stat.isDirectory()) throw new Error(isHmpBaseUrl(baseUrl) ? "HaulMP 安装目录不是文件夹" : "TruckersMP 安装目录不是文件夹");
+    if (isHmpBaseUrl(baseUrl)) return resolved;
     const data = await fsp.stat(path.join(resolved, "data"));
     if (!data.isDirectory()) throw new Error("所选目录不包含 TruckersMP data 文件夹");
     return resolved;
   }
 
   async fetchManifest(baseUrl, force = false) {
-    if (!force && this.manifest && Date.now() - this.manifest.at < MANIFEST_TTL) {
+    const base = normalizeBaseUrl(baseUrl);
+    if (!force && this.manifest && this.manifest.baseUrl === base && Date.now() - this.manifest.at < MANIFEST_TTL) {
       return this.manifest.files;
     }
-    const base = normalizeBaseUrl(baseUrl);
-    const response = await this.fetcher(`${base}/api/tmp/files`, {
+    const response = await this.fetcher(`${base}${manifestPath(base)}`, {
       headers: { Accept: "application/json", "User-Agent": "TMP-File-Mirror-Desktop" },
       cache: "no-store",
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) throw new Error(`文件清单请求失败（HTTP ${response.status}）`);
-    const requested = new URL(`${base}/api/tmp/files`);
+    const requested = new URL(`${base}${manifestPath(base)}`);
     const finalUrl = new URL(response.url || requested);
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(requested.hostname);
     if (!local && finalUrl.origin !== requested.origin) {
       throw new Error("文件清单请求被重定向到非受信任地址");
     }
     const files = normalizeManifest(await response.json());
-    if (!files.length) throw new Error("TMP 文件清单为空");
-    this.manifest = { at: Date.now(), files };
+    if (!files.length) throw new Error("文件清单为空");
+    this.manifest = { at: Date.now(), baseUrl: base, files };
     return files;
   }
 
@@ -465,13 +515,14 @@ class TmpUpdateManager {
     }
     const cached = this.hashCache.get(target);
     let md5 =
-      cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size
+      cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size && cached.algorithm === checksumAlgorithm(file.md5)
         ? cached.md5
         : "";
     try {
       if (!md5) {
-        md5 = await hashFile(target);
-        this.hashCache.set(target, { mtimeMs: stat.mtimeMs, size: stat.size, md5 });
+        const algorithm = checksumAlgorithm(file.md5);
+        md5 = await hashFile(target, algorithm);
+        this.hashCache.set(target, { mtimeMs: stat.mtimeMs, size: stat.size, md5, algorithm });
       }
     } catch (error) {
       return {
@@ -490,7 +541,7 @@ class TmpUpdateManager {
   }
 
   async scan({ installPath, baseUrl, force = false }) {
-    const resolved = await this.validateInstallPath(installPath);
+    const resolved = await this.validateInstallPath(installPath, baseUrl);
     const files = await this.fetchManifest(baseUrl, force);
     const result = new Array(files.length);
     let cursor = 0;
@@ -522,7 +573,7 @@ class TmpUpdateManager {
     try {
       const existing = await fsp.lstat(target);
       if (existing.isSymbolicLink() || !existing.isFile()) {
-        throw new Error("TMP 更新目标不是普通文件，已拒绝访问");
+        throw new Error("更新目标不是普通文件，已拒绝访问");
       }
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
@@ -575,7 +626,7 @@ class TmpUpdateManager {
           error.retryable = false;
           throw error;
         }
-        const hasher = crypto.createHash("md5");
+        const hasher = crypto.createHash(checksumAlgorithm(file.md5));
         if (partialSize > 0) {
           const existing = await fsp.readFile(temporary);
           hasher.update(existing);
@@ -608,12 +659,12 @@ class TmpUpdateManager {
         actual = hasher.digest("hex");
         if (actual !== file.md5) {
           await fsp.rm(temporary, { force: true });
-          throw new Error("MD5 校验失败，文件可能不完整");
+          throw new Error(`${checksumAlgorithm(file.md5) === "sha256" ? "SHA-256" : "MD5"} 校验失败，文件可能不完整`);
         }
         break;
       } catch (error) {
         await handle?.close().catch(() => undefined);
-        if (error?.name !== "AbortError" && error?.message?.includes("MD5 校验失败")) {
+        if (error?.name !== "AbortError" && error?.message?.includes("校验失败")) {
           await fsp.rm(temporary, { force: true }).catch(() => undefined);
         }
         if (this.updateController.signal.aborted) throw new DOMException("更新已取消", "AbortError");
@@ -641,6 +692,7 @@ class TmpUpdateManager {
         mtimeMs: installed.mtimeMs,
         size: installed.size,
         md5: actual,
+        algorithm: checksumAlgorithm(file.md5),
       });
     } catch (error) {
       if (movedOld && !fs.existsSync(target) && fs.existsSync(rollback)) {
@@ -654,12 +706,12 @@ class TmpUpdateManager {
   }
 
   async update({ installPath, baseUrl, baseUrls, paths, forceRepair = false }) {
-    if (this.updating) throw new Error("TMP 更新正在进行中");
+    if (this.updating) throw new Error("文件更新正在进行中");
     this.updating = true;
     this.updateController = new AbortController();
     try {
       await ensureGamesClosed();
-      const resolved = await this.validateInstallPath(installPath);
+      const resolved = await this.validateInstallPath(installPath, baseUrl);
       let sourceLatencyMs;
       let sourceName;
       if (Array.isArray(baseUrls) && baseUrls.length) {
