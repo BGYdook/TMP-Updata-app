@@ -1,10 +1,12 @@
-# TMP&HMP更新软件
+# 联机插件更新软件
 
-基于 TMP File Mirror 与 HaulMP File Mirror 的本地文件更新软件。
+支持 TMP、HMP 和 TLMP 的本地联机插件更新软件。
 
-软件内置 TMP 和 HMP 两个更新源。TMP 使用 `https://tmplistoss.bgydook.cn/api/tmp/files`，HMP 使用 `https://hmplistoss.bgydook.cn/api/hmp/files`。切换到 HMP 后选择 HaulMP 文件目录，软件会按清单中的相对路径写入 `.hmpk` 等文件，并使用 SHA-256 校验。
+软件内置 TMP、HMP 和 TLMP 三个更新源。TMP 使用 `https://tmplistoss.bgydook.cn/api/tmp/files`，HMP 使用 `https://hmplistoss.bgydook.cn/api/hmp/files`。切换到 HMP 后选择 HaulMP 文件目录，软件会按清单中的相对路径写入 `.hmpk` 等文件，并使用 SHA-256 校验。
 
 桌面版切换到 HMP 后会自动检测 `%LOCALAPPDATA%\HaulMP`，也就是 `C:\Users\<用户名>\AppData\Local\HaulMP`。
+
+TLMP 清单地址为 `https://tlmplistoss.bgydook.cn/api/tlmp/files`。桌面版切换到“TLMP（TrucklineMP）”后自动检测 `%PROGRAMDATA%\TrucklineMP`，并检查 `%LOCALAPPDATA%\TrucklineMP`。目录中存在插件 DLL 或 `data/ui` 时识别为已安装，也可手动选择安装目录。清单中的 `/TrucklineMP/` 前缀在写入本地时移除，下载地址保持清单原值，使用 MD5 校验。
 
 公开 API 文档：<https://tmplistoss.bgydook.cn/docs/>、<https://hmplistoss.bgydook.cn/docs/>。项目内的接口说明见 [API.md](API.md)。
 

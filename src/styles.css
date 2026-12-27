@@ -415,6 +415,7 @@ button:disabled {
 
 .page-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 28px;
@@ -476,8 +477,39 @@ button:disabled {
   font-size: 14px;
 }
 
+.announcement {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border: 1px solid #f0d8b2;
+  border-radius: 12px;
+  color: #72501e;
+  background: #fff9ed;
+}
+
+.announcement > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: #c17b1c;
+}
+
+.announcement strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 13px;
+}
+
+.announcement p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
 .heading-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 9px;
   align-items: center;
 }
@@ -488,11 +520,12 @@ button:disabled {
   color: #68717b;
   font-size: 11px;
   font-weight: 650;
-  white-space: nowrap;
+  max-width: 100%;
 }
 
 .source-switch {
   display: inline-flex;
+  flex-wrap: wrap;
   min-height: 44px;
   padding: 3px;
   gap: 2px;
@@ -2784,6 +2817,16 @@ html[data-theme="dark"] .page-heading h1 {
 
 html[data-theme="dark"] .page-heading p {
   color: #8e98a3;
+}
+
+html[data-theme="dark"] .announcement {
+  border-color: #55452c;
+  color: #e7c891;
+  background: #29251d;
+}
+
+html[data-theme="dark"] .announcement > svg {
+  color: #e0aa55;
 }
 
 html[data-theme="dark"] .button.primary {

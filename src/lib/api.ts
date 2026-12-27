@@ -3,11 +3,37 @@ import type { TmpApiResponse, TmpFile } from "../types";
 export const DEFAULT_API_BASE = "https://tmplistoss.bgydook.cn";
 export const BACKUP_API_BASE = "https://tmplistoss.lvyevtc.cn";
 export const HMP_API_BASE = "https://hmplistoss.bgydook.cn";
+export const TLMP_API_BASE = "https://tlmplistoss.bgydook.cn";
 
-export type ApiSource = "tmp" | "hmp";
+export type ApiSource = "tmp" | "hmp" | "tlmp";
+
+export const API_SOURCES = {
+  tmp: {
+    baseUrl: DEFAULT_API_BASE,
+    baseUrls: [DEFAULT_API_BASE, BACKUP_API_BASE],
+    clientName: "TruckersMP",
+    label: "TMP（TruckersMP）",
+    eyebrow: "TRUCKERSMP CLIENT",
+  },
+  hmp: {
+    baseUrl: HMP_API_BASE,
+    baseUrls: [HMP_API_BASE],
+    clientName: "HaulMP",
+    label: "HMP（HaulMP）",
+    eyebrow: "HAULMP PLUGINS",
+  },
+  tlmp: {
+    baseUrl: TLMP_API_BASE,
+    baseUrls: [TLMP_API_BASE],
+    clientName: "TrucklineMP",
+    label: "TLMP（TrucklineMP）",
+    eyebrow: "TRUCKLINEMP CLIENT",
+  },
+};
 
 export function manifestPath(baseUrl: string): string {
   const hostname = new URL(`${normalizeBaseUrl(baseUrl)}/`).hostname.toLowerCase();
+  if (hostname === "tlmplistoss.bgydook.cn") return "/api/tlmp/files";
   return hostname === "hmplistoss.bgydook.cn" ? "/api/hmp/files" : "/api/tmp/files";
 }
 
@@ -101,6 +127,14 @@ export function normalizeRemotePath(filePath: string): string {
   return parts.join("/");
 }
 
+export function localFilePath(baseUrl: string, filePath: string): string {
+  const parts = normalizeRemotePath(filePath).split("/");
+  if (manifestPath(baseUrl) === "/api/tlmp/files" && parts[0].toLowerCase() === "trucklinemp") {
+    parts.shift();
+  }
+  return `/${parts.join("/")}`;
+}
+
 export function buildDownloadUrl(baseUrl: string, file: TmpFile): string {
   const base = normalizeBaseUrl(baseUrl);
   let url: URL;
@@ -115,7 +149,7 @@ export function buildDownloadUrl(baseUrl: string, file: TmpFile): string {
     url = new URL(`/files/${encodedPath}`, `${base}/`);
   }
 
-  // Both services require the manifest checksum as the cache-busting version parameter.
+  // Mirror services use the manifest checksum as the cache-busting version parameter.
   if (!url.searchParams.get("v")) {
     url.searchParams.set("v", file.md5);
   }

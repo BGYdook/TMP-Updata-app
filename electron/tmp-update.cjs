@@ -45,6 +45,9 @@ function isHmpBaseUrl(value) {
 }
 
 function manifestPath(baseUrl) {
+  if (new URL(`${normalizeBaseUrl(baseUrl)}/`).hostname.toLowerCase() === "tlmplistoss.bgydook.cn") {
+    return "/api/tlmp/files";
+  }
   return isHmpBaseUrl(baseUrl) ? "/api/hmp/files" : "/api/tmp/files";
 }
 
@@ -127,6 +130,14 @@ function fileSegments(filePath) {
     throw new Error(`TMP 文件路径包含非法片段：${filePath}`);
   }
   return segments;
+}
+
+function localFilePath(baseUrl, filePath) {
+  const segments = fileSegments(filePath);
+  if (manifestPath(baseUrl) === "/api/tlmp/files" && segments[0].toLowerCase() === "trucklinemp") {
+    segments.shift();
+  }
+  return `/${segments.join("/")}`;
 }
 
 function targetPath(installPath, filePath) {
@@ -217,9 +228,10 @@ async function ensureGamesClosed() {
 }
 
 class TmpUpdateManager {
-  constructor({ configPaths, hmpInstallPaths, onProgress, fetcher, backupRoot }) {
+  constructor({ configPaths = [], hmpInstallPaths, tlmpInstallPaths, onProgress, fetcher, backupRoot }) {
     this.configPaths = configPaths;
     this.hmpInstallPaths = hmpInstallPaths || [];
+    this.tlmpInstallPaths = tlmpInstallPaths || [];
     this.onProgress = onProgress;
     this.fetcher = fetcher || globalThis.fetch;
     this.backupRoot = backupRoot || path.join(process.cwd(), ".tmp-update-backups");
@@ -328,7 +340,7 @@ class TmpUpdateManager {
     }
     const backupStat = await fsp.stat(entry.backupPath);
     if (backupStat.size !== Number(entry.size)) throw new Error("备份文件大小不一致，已拒绝恢复");
-    const target = await ensureSafeTargetParent(resolved, entry.filePath, true);
+    const target = await ensureSafeTargetParent(resolved, localFilePath(baseUrl, entry.filePath), true);
     try {
       const existing = await fsp.lstat(target);
       if (existing.isSymbolicLink() || !existing.isFile()) {
@@ -395,6 +407,37 @@ class TmpUpdateManager {
   }
 
   async detectInstallPath(source = "tmp") {
+    if (source === "tlmp") {
+      const checked = [];
+      for (const candidate of this.tlmpInstallPaths) {
+        checked.push(candidate);
+        try {
+          const installPath = await fsp.realpath(candidate);
+          if (!(await fsp.stat(installPath)).isDirectory()) continue;
+          const markers = await Promise.all([
+            fsp.lstat(path.join(installPath, "trucklineets.dll")).then((stat) => stat.isFile()).catch(() => false),
+            fsp.lstat(path.join(installPath, "trucklineats.dll")).then((stat) => stat.isFile()).catch(() => false),
+            fsp.lstat(path.join(installPath, "data", "ui")).then((stat) => stat.isDirectory()).catch(() => false),
+          ]);
+          if (!markers.some(Boolean)) continue;
+          return {
+            ok: true,
+            installPath,
+            launcherConfig: "",
+            message: "已自动检测到 TrucklineMP 安装目录",
+          };
+        } catch {
+          // Continue with the next known TrucklineMP installation.
+        }
+      }
+      return {
+        ok: false,
+        installPath: "",
+        launcherConfig: "",
+        checked,
+        message: "未找到 TrucklineMP 安装目录，请先启动一次 TrucklineMP 或手动选择目录",
+      };
+    }
     if (source === "hmp") {
       const checked = [];
       for (const candidate of this.hmpInstallPaths) {
@@ -458,13 +501,15 @@ class TmpUpdateManager {
   }
 
   async validateInstallPath(installPath, baseUrl) {
+    const isTlmp = manifestPath(baseUrl) === "/api/tlmp/files";
+    const clientName = isTlmp ? "TrucklineMP" : isHmpBaseUrl(baseUrl) ? "HaulMP" : "TruckersMP";
     if (!installPath || !path.isAbsolute(installPath)) {
-      throw new Error(isHmpBaseUrl(baseUrl) ? "HaulMP 安装目录无效" : "TruckersMP 安装目录无效");
+      throw new Error(`${clientName} 安装目录无效`);
     }
     const resolved = await fsp.realpath(installPath);
     const stat = await fsp.stat(resolved);
-    if (!stat.isDirectory()) throw new Error(isHmpBaseUrl(baseUrl) ? "HaulMP 安装目录不是文件夹" : "TruckersMP 安装目录不是文件夹");
-    if (isHmpBaseUrl(baseUrl)) return resolved;
+    if (!stat.isDirectory()) throw new Error(`${clientName} 安装目录不是文件夹`);
+    if (isTlmp || isHmpBaseUrl(baseUrl)) return resolved;
     const data = await fsp.stat(path.join(resolved, "data"));
     if (!data.isDirectory()) throw new Error("所选目录不包含 TruckersMP data 文件夹");
     return resolved;
@@ -493,10 +538,10 @@ class TmpUpdateManager {
     return files;
   }
 
-  async inspect(installPath, file) {
+  async inspect(installPath, file, baseUrl) {
     let target;
     try {
-      target = await ensureSafeTargetParent(installPath, file.filePath);
+      target = await ensureSafeTargetParent(installPath, localFilePath(baseUrl, file.filePath));
     } catch (error) {
       return { ...file, state: "error", error: messageOf(error) };
     }
@@ -549,7 +594,7 @@ class TmpUpdateManager {
       while (true) {
         const index = cursor++;
         if (index >= files.length) return;
-        result[index] = await this.inspect(resolved, files[index]);
+        result[index] = await this.inspect(resolved, files[index], baseUrl);
       }
     };
     await Promise.all(
@@ -568,7 +613,7 @@ class TmpUpdateManager {
   }
 
   async install(installPath, baseUrl, file, report) {
-    const target = await ensureSafeTargetParent(installPath, file.filePath, true);
+    const target = await ensureSafeTargetParent(installPath, localFilePath(baseUrl, file.filePath), true);
     const parent = path.dirname(target);
     try {
       const existing = await fsp.lstat(target);
@@ -726,7 +771,7 @@ class TmpUpdateManager {
       if (!selected.size) throw new Error("没有选择需要更新的文件");
       const candidates = files.filter((file) => selected.has(file.filePath));
       const inspected = await Promise.all(
-        candidates.map((file) => this.inspect(resolved, file)),
+        candidates.map((file) => this.inspect(resolved, file, baseUrl)),
       );
       const targets = inspected.filter((file) => forceRepair
         ? ["current", "outdated", "missing", "error"].includes(file.state)

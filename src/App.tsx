@@ -36,11 +36,9 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BACKUP_API_BASE,
+  API_SOURCES,
   buildDownloadUrl,
-  DEFAULT_API_BASE,
   fetchFiles,
-  HMP_API_BASE,
   selectFastestBaseUrl,
   type ApiSource,
 } from "./lib/api";
@@ -232,8 +230,12 @@ function EmptyActivity() {
 export default function App() {
   const isDesktop = Boolean(window.tmpDesktop?.isDesktop);
   const [source, setSource] = useState<ApiSource>("tmp");
-  const baseUrl = source === "hmp" ? HMP_API_BASE : DEFAULT_API_BASE;
+  const sourceConfig = API_SOURCES[source];
+  const baseUrl = sourceConfig.baseUrl;
+  const clientName = sourceConfig.clientName;
   const [items, setItems] = useState<SyncItem[]>([]);
+  const checksumNames = new Set(items.map((file) => file.md5.length === 64 ? "SHA-256" : "MD5"));
+  const checksumName = [...checksumNames].join(" / ") || "校验值";
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter | null>(null);
@@ -372,7 +374,7 @@ export default function App() {
 
   const openBackups = useCallback(async () => {
     if (!window.tmpDesktop?.listBackups || !installPathRef.current) {
-      showNotice(source === "hmp" ? "请先选择 HaulMP 文件目录" : "请先连接 TruckersMP 客户端");
+      showNotice(`请先连接 ${clientName} 本地文件目录`);
       return;
     }
     try {
@@ -550,7 +552,7 @@ export default function App() {
       try {
         const result = await window.tmpDesktop.scan({
           installPath: nativeInstallPath,
-          baseUrl: apiSource === "hmp" ? HMP_API_BASE : DEFAULT_API_BASE,
+          baseUrl: API_SOURCES[apiSource].baseUrl,
           source: apiSource,
           force: true,
         });
@@ -615,7 +617,7 @@ export default function App() {
 
       const updateOne = async (file: SyncItem) => {
         try {
-          const handle = await resolveFileHandle(directory, file.filePath);
+          const handle = await resolveFileHandle(directory, file.filePath, baseUrl);
           if (!handle) {
             needed.add(file.filePath);
             setItems((current) =>
@@ -741,7 +743,7 @@ export default function App() {
         if (!controller.signal.aborted) setIsScanning(false);
       }
     },
-    [addActivity],
+    [addActivity, baseUrl],
   );
 
   const restoreBackup = useCallback(async (backup: DesktopBackup) => {
@@ -780,7 +782,7 @@ export default function App() {
             setInstallPath("");
             setHasDirectory(false);
             setLastScannedAt(null);
-            setDirectoryName(nextSource === "hmp" ? "未检测到 HaulMP" : "未检测到 TruckersMP");
+            setDirectoryName(`未检测到 ${API_SOURCES[nextSource].clientName}`);
           }
           setIsDetecting(false);
         }
@@ -848,7 +850,7 @@ export default function App() {
           fetchFiles(baseUrl),
           window.tmpDesktop
             ? window.tmpDesktop.detectInstallPath({ source })
-            : loadDirectoryHandle(),
+            : loadDirectoryHandle(source),
         ]);
         if (!active) return;
 
@@ -876,7 +878,7 @@ export default function App() {
             }
           } else {
             setHasDirectory(false);
-            setDirectoryName(source === "hmp" ? "未检测到 HaulMP" : "未检测到 TruckersMP");
+            setDirectoryName(`未检测到 ${clientName}`);
             addActivity(detection.message, "warning");
           }
         } else if (clientResult.status === "fulfilled" && clientResult.value) {
@@ -904,7 +906,7 @@ export default function App() {
       scanAbortRef.current?.abort();
       updateAbortRef.current?.abort();
     };
-    // Bootstrap only runs once. Later refreshes are explicit user actions.
+    // Initialize the manifest and matching local directory when the source changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseUrl, source]);
 
@@ -921,7 +923,7 @@ export default function App() {
             return;
           }
           applyInstallPath(result.installPath, "manual");
-          addActivity(`已选择 ${source === "hmp" ? "HaulMP" : "TruckersMP"} 目录：${result.installPath}`, "info");
+          addActivity(`已选择 ${clientName} 目录：${result.installPath}`, "info");
           if (items.length)
             await scanNativeClient(items, result.installPath, "manual");
         } catch (error) {
@@ -936,7 +938,7 @@ export default function App() {
 
       try {
         const handle = await window.showDirectoryPicker({
-          id: "tmp-client-directory",
+          id: `${source}-client-directory`,
           mode: "readwrite",
           startIn: "documents",
         });
@@ -950,7 +952,7 @@ export default function App() {
         setDirectoryNeedsPermission(false);
         setDirectoryName(handle.name);
         setInstallationSource("browser");
-        await saveDirectoryHandle(handle);
+        await saveDirectoryHandle(handle, source);
         addActivity(`已选择客户端目录：${handle.name}`, "info");
         if (items.length) await scanDirectory(items, handle);
       } catch (error) {
@@ -979,31 +981,21 @@ export default function App() {
       await chooseDirectory();
       return;
     }
-    if (window.tmpDesktop && source === "hmp") {
-      if (installPathRef.current && items.length) {
-        await scanNativeClient(items, installPathRef.current, "manual");
-      } else {
-        const detection = await window.tmpDesktop.detectInstallPath({ source: "hmp" });
-        if (detection.ok && detection.installPath) {
-          applyInstallPath(detection.installPath, "auto");
-          addActivity(detection.message, "success");
-          if (items.length) await scanNativeClient(items, detection.installPath, "auto", "hmp");
-        } else {
-          await chooseDirectory();
-        }
-      }
-      return;
-    }
     operationRef.current = true;
     setIsDetecting(true);
     try {
       if (window.tmpDesktop) {
         try {
-          const detection = await window.tmpDesktop.detectInstallPath();
+          const detection = await window.tmpDesktop.detectInstallPath({ source });
           setLastDetectedAt(new Date());
+          if (!detection.ok && installationSource === "manual" && installPathRef.current) {
+            if (items.length) await scanNativeClient(items, installPathRef.current, "manual", source);
+            showNotice("未发现默认安装目录，已重新检查手动选择的目录");
+            return;
+          }
           if (!detection.ok) {
             setHasDirectory(false);
-            setDirectoryName("未检测到 TruckersMP");
+            setDirectoryName("未检测到 " + clientName);
             installPathRef.current = "";
             setInstallPath("");
             setItems((current) =>
@@ -1017,7 +1009,7 @@ export default function App() {
           applyInstallPath(detection.installPath, "auto");
           addActivity(detection.message, "success");
           if (items.length)
-            await scanNativeClient(items, detection.installPath);
+            await scanNativeClient(items, detection.installPath, "auto", source);
         } catch (error) {
           showNotice(`自动检测失败：${(error as Error).message}`);
         }
@@ -1041,6 +1033,8 @@ export default function App() {
     addActivity,
     applyInstallPath,
     chooseDirectory,
+    clientName,
+    installationSource,
     items,
     source,
     scanDirectory,
@@ -1218,7 +1212,7 @@ export default function App() {
           const result = await window.tmpDesktop.update({
             installPath: nativeInstallPath,
             baseUrl,
-            baseUrls: source === "hmp" ? [HMP_API_BASE] : [DEFAULT_API_BASE, BACKUP_API_BASE],
+            baseUrls: sourceConfig.baseUrls,
             source,
             paths,
             forceRepair,
@@ -1317,7 +1311,7 @@ export default function App() {
       let updateBaseUrl = baseUrl;
       try {
         const selectedSource = await selectFastestBaseUrl(
-          source === "hmp" ? [HMP_API_BASE] : [DEFAULT_API_BASE, BACKUP_API_BASE],
+          sourceConfig.baseUrls,
         );
         updateBaseUrl = selectedSource.baseUrl;
         const label = `已选择${selectedSource.sourceName} · 延迟 ${selectedSource.latencyMs} ms`;
@@ -1428,7 +1422,7 @@ export default function App() {
             },
           );
 
-          const newHandle = await resolveFileHandle(directory, target.filePath);
+          const newHandle = await resolveFileHandle(directory, target.filePath, updateBaseUrl);
           if (newHandle)
             localHandlesRef.current.set(target.filePath, newHandle);
           if (newHandle) {
@@ -1732,7 +1726,7 @@ export default function App() {
         : sourceState === "error"
           ? "文件清单连接失败"
           : !hasDirectory
-            ? source === "hmp" ? "选择文件目录，开始检查更新" : "连接客户端，开始检查更新"
+            ? isDesktop ? "检测客户端，开始检查更新" : "选择文件目录，开始检查更新"
             : !hasScan
               ? "目录已连接，等待检查"
               : stats.errors
@@ -1742,7 +1736,7 @@ export default function App() {
                   : "客户端已是最新版本";
   const healthDescription = isScanning
     ? isDesktop
-      ? `正在核对文件大小与 ${source === "hmp" ? "SHA-256" : "MD5"}，请稍候。`
+      ? `正在核对文件大小与 ${checksumName}，请稍候。`
       : `已检查 ${scanProgress.done} / ${scanProgress.total} 个文件`
     : isUpdating
       ? updateProgress
@@ -1752,8 +1746,8 @@ export default function App() {
         ? "请检查网络后重试，已有文件不会受到影响。"
         : !hasDirectory
           ? isDesktop
-            ? source === "hmp" ? "请选择 HaulMP 文件目录。" : "支持自动检测 TruckersMP，也可以手动选择安装目录。"
-            : source === "hmp" ? "选择 HaulMP 文件目录后，自动检查文件差异。" : "选择 TruckersMP 客户端目录后，自动检查文件差异。"
+            ? `支持自动检测 ${clientName}，也可以手动选择安装目录。`
+            : `选择 ${clientName} 本地文件目录后，自动检查文件差异。`
           : !hasScan
             ? "点击扫描检查，确认本地文件状态。"
             : stats.errors
@@ -1778,13 +1772,16 @@ export default function App() {
     setSourceState("loading");
     setSourceError("");
     setSourceSelection("");
+    setNetworkDiagnostic(null);
     setInstallationSource(null);
-    if (isDesktop) {
-      installPathRef.current = "";
-      setInstallPath("");
-      setHasDirectory(false);
-      setDirectoryName(nextSource === "hmp" ? "未选择 HaulMP 目录" : "未检测到 TruckersMP");
-    }
+    installPathRef.current = "";
+    directoryRef.current = null;
+    localHandlesRef.current.clear();
+    fingerprintsRef.current = {};
+    setInstallPath("");
+    setHasDirectory(false);
+    setDirectoryNeedsPermission(false);
+    setDirectoryName(`未连接 ${API_SOURCES[nextSource].clientName} 目录`);
   };
   return (
     <div className="app-shell">
@@ -1795,7 +1792,7 @@ export default function App() {
             <span className="brand-pulse" />
           </div>
           <div>
-            <strong>TMP&amp;HMP更新软件</strong>
+            <strong>联机插件更新软件</strong>
             <span>FILE UPDATER</span>
           </div>
         </div>
@@ -1839,11 +1836,11 @@ export default function App() {
             onClick={isDesktop ? requestReconnect : chooseDirectory}
             disabled={busy}
             title={isDesktop
-              ? `自动检测${source === "hmp" ? " HaulMP" : " TruckersMP"} 本地目录，检测不到时再手动选择`
-              : `选择${source === "hmp" ? " HaulMP" : " TruckersMP"} 本地目录`}
+              ? `自动检测 ${clientName} 本地目录，检测不到时再手动选择`
+              : `选择 ${clientName} 本地目录`}
           >
             <FolderOpen size={18} />
-            本地目录（{source === "hmp" ? "HMP" : "TMP"}）
+            本地目录（{source.toUpperCase()}）
           </button>
           <button type="button" onClick={() => setGuideOpen(true)}>
             <Info size={18} />
@@ -1868,11 +1865,11 @@ export default function App() {
           <span>
             {lastRefreshed
               ? `清单更新于 ${formatClock(lastRefreshed)}`
-              : source === "hmp" ? "HaulMP File Mirror" : "TMP File Mirror"}
+              : `${clientName} File Mirror`}
           </span>
         </div>
         <div className="sidebar-footer">
-          <span>TMP&amp;HMP FILE UPDATER</span>
+          <span>MULTIPLAYER PLUGIN UPDATER</span>
           <span>v{APP_VERSION}</span>
         </div>
       </aside>
@@ -1897,7 +1894,7 @@ export default function App() {
             <span />
           </button>
           <div className="breadcrumb">
-            <span>TMP&amp;HMP更新软件</span>
+            <span>联机插件更新软件</span>
             <span className="breadcrumb-separator">/</span>
             <strong>更新中心</strong>
           </div>
@@ -1926,7 +1923,7 @@ export default function App() {
             >
               {isDesktop ? <ScanSearch size={17} /> : <FolderOpen size={17} />}
               <span>
-                {isDesktop && hasDirectory ? (source === "hmp" ? "HaulMP" : "TruckersMP") : directoryName}
+                {isDesktop && hasDirectory ? clientName : directoryName}
               </span>
               <ChevronDown size={14} />
             </button>
@@ -1938,27 +1935,34 @@ export default function App() {
             <div>
               <div className="eyebrow">
                 <span className="eyebrow-dot" />
-                {source === "hmp" ? "HAULMP PLUGINS" : "TRUCKERSMP CLIENT"}
+                {sourceConfig.eyebrow}
               </div>
               <h1>
-                TMP&amp;HMP更新软件
+                联机插件更新软件
               </h1>
               <p>
                 {isDesktop
-                  ? source === "hmp"
-                    ? "选择 HaulMP 文件目录，扫描并安全更新 HMP 插件。"
-                    : "自动检测 TruckersMP、扫描本地差异并安全更新。"
-                  : source === "hmp"
-                    ? "扫描本地文件差异，安全下载并校验 HMP 插件。"
-                    : "扫描本地文件差异，安全下载并校验 TMP 更新。"}
+                  ? `自动检测 ${clientName}、扫描本地差异并安全更新。`
+                  : `选择 ${clientName} 本地文件目录，扫描、下载并校验更新。`}
               </p>
             </div>
             <div className="heading-actions">
               <div className="source-picker">
-                <span>请选择 TMP 或 HMP 更新源</span>
-                <div className="source-switch" role="group" aria-label="请选择 TMP 或 HMP 更新源">
-                  <button type="button" className={source === "tmp" ? "active" : ""} onClick={() => selectSource("tmp")} disabled={busy} title="TruckersMP 更新源">TMP（TruckersMP）</button>
-                  <button type="button" className={source === "hmp" ? "active" : ""} onClick={() => selectSource("hmp")} disabled={busy} title="HaulMP 更新源">HMP（HaulMP）</button>
+                <span>请选择 TMP、HMP 或 TLMP 更新源</span>
+                <div className="source-switch" role="group" aria-label="请选择 TMP、HMP 或 TLMP 更新源">
+                  {(Object.keys(API_SOURCES) as ApiSource[]).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={source === value ? "active" : ""}
+                      onClick={() => selectSource(value)}
+                      disabled={busy}
+                      aria-pressed={source === value}
+                      title={`${API_SOURCES[value].clientName} 更新源`}
+                    >
+                      {API_SOURCES[value].label}
+                    </button>
+                  ))}
                 </div>
               </div>
               <button
@@ -2018,6 +2022,14 @@ export default function App() {
             </div>
           </section>
 
+          <section className="announcement" aria-label="软件公告">
+            <Info size={18} aria-hidden="true" />
+            <div>
+              <strong>公告</strong>
+              <p>我们将永远不会为 AnyRoadMP 提供代理下载功能。</p>
+            </div>
+          </section>
+
           {notice && (
             <div className="toast" role="status">
               <Info size={17} />
@@ -2052,15 +2064,15 @@ export default function App() {
                   <span>
                     {isDesktop
                       ? installationSource === "auto"
-                        ? source === "hmp" ? "HaulMP 文件目录" : "已自动检测到 TruckersMP"
-                        : source === "hmp" ? "HaulMP 文件目录" : "TruckersMP 客户端目录"
+                        ? `已自动检测到 ${clientName}`
+                        : `${clientName} 本地文件目录`
                       : "本地客户端目录"}
                   </span>
                   <strong title={installPath || directoryName}>
                     {isDesktop
                       ? hasDirectory
-                        ? source === "hmp" ? "HaulMP" : "TruckersMP"
-                        : source === "hmp" ? "未选择目录" : "未检测到客户端"
+                        ? clientName
+                        : "未连接目录"
                       : directoryName}
                   </strong>
                 </div>
@@ -2078,7 +2090,7 @@ export default function App() {
                 </span>
               </div>
               <div className="directory-path">
-                <span className="path-root">{source === "hmp" ? "文件目录" : "安装目录"}</span>
+                <span className="path-root">{source !== "tmp" ? "文件目录" : "安装目录"}</span>
                 <span className="path-rule" />
                 <span title={isDesktop ? installPath : undefined}>
                   {hasDirectory
@@ -2087,7 +2099,7 @@ export default function App() {
                       : "文件将按原始相对路径写入"
                     : isDesktop
                       ? "尚未找到安装目录，可重新检测或手动选择"
-                      : source === "hmp" ? "选择 HaulMP 文件目录" : "选择包含 TMP 客户端的文件夹"}
+                      : `选择 ${clientName} 本地文件目录`}
                 </span>
               </div>
               <div className="directory-actions">
@@ -2311,7 +2323,7 @@ export default function App() {
                 <h2>文件清单</h2>
                 <p>
                   {isScanning
-                    ? `正在比对文件大小与 ${source === "hmp" ? "SHA-256" : "MD5"}`
+                    ? `正在比对文件大小与 ${checksumName}`
                     : statusFilter === null && hasScan
                       ? stats.needs
                         ? `已自动显示 ${stats.needs} 个待更新文件，可切换查看全部`
@@ -2864,11 +2876,11 @@ export default function App() {
                 </dd>
               </div>
               <div>
-                <dt>目标 {source === "hmp" ? "SHA-256" : "MD5"}</dt>
+                <dt>目标 {detailItem.md5.length === 64 ? "SHA-256" : "MD5"}</dt>
                 <dd className="checksum">{detailItem.md5}</dd>
               </div>
               <div>
-                <dt>本地 {source === "hmp" ? "SHA-256" : "MD5"}</dt>
+                <dt>本地 {detailItem.md5.length === 64 ? "SHA-256" : "MD5"}</dt>
                 <dd className="checksum">
                   {detailItem.localMd5 ||
                     (detailItem.localSize !== undefined &&
@@ -2927,8 +2939,8 @@ export default function App() {
                 <CircleHelp size={20} />
               </div>
               <div>
-                <h3>关于 TMP&amp;HMP更新软件</h3>
-                <p>自动检测、校验并更新 TMP 与 HMP 文件</p>
+                <h3>关于 联机插件更新软件</h3>
+                <p>扫描、校验并更新 TMP、HMP 与 TLMP 文件</p>
               </div>
               <button
                 type="button"
@@ -2940,7 +2952,7 @@ export default function App() {
             </div>
             <div className="about-summary">
               <div>
-                <strong>TMP&amp;HMP更新软件</strong>
+                <strong>联机插件更新软件</strong>
                 <span>v{APP_VERSION}</span>
               </div>
               <p>作者：BGYdook</p>
@@ -3019,12 +3031,16 @@ export default function App() {
                 <span>01</span>
                 <div>
                   <strong>
-                    {isDesktop ? (source === "hmp" ? "选择 HaulMP 目录" : "自动定位客户端") : "选择客户端目录"}
+                    {isDesktop ? "自动定位客户端" : `选择 ${clientName} 目录`}
                   </strong>
                   <p>
-                    {isDesktop
-                      ? source === "hmp" ? "选择 HaulMP 文件目录，软件会保持清单中的相对路径。" : "启动时自动读取 TruckersMP 的 launcher-options.json，并定位当前安装目录。"
-                      : source === "hmp" ? "请在文件选择器中授权 HaulMP 文件目录，软件不会上传任何本地文件。" : "请在文件选择器中授权 TMP 客户端所在目录，工具不会上传任何本地文件。"}
+                    {isDesktop && source === "tmp"
+                      ? "启动时自动读取 TruckersMP 的 launcher-options.json，并定位当前安装目录。"
+                      : isDesktop && source === "hmp"
+                        ? "自动检测 %LOCALAPPDATA%\\HaulMP，按清单中的相对路径更新文件。"
+                        : isDesktop && source === "tlmp"
+                          ? "自动检测 %PROGRAMDATA%\\TrucklineMP，扫描并更新插件文件。"
+                          : `选择并授权 ${clientName} 本地文件目录，按清单中的相对路径更新文件。`}
                   </p>
                 </div>
               </div>
@@ -3033,7 +3049,7 @@ export default function App() {
                 <div>
                   <strong>检查文件差异</strong>
                   <p>
-                    按文件大小和 {source === "hmp" ? "SHA-256" : "MD5"} 与远端清单比对。相同大小的文件也会计算
+                    按文件大小和 {checksumName} 与远端清单比对。相同大小的文件也会计算
                     确认。
                   </p>
                 </div>
@@ -3043,7 +3059,7 @@ export default function App() {
                 <div>
                   <strong>安全更新</strong>
                   <p>
-                    下载到临时文件，校验 {source === "hmp" ? "SHA-256" : "MD5"}
+                    下载到临时文件，校验 {checksumName}
                     后才替换原文件；失败时尽量恢复原文件。
                   </p>
                 </div>

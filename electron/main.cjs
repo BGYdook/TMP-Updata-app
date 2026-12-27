@@ -25,6 +25,34 @@ const DEV_URL = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
 const TMP_API_BASE = "https://tmplistoss.bgydook.cn";
 const TMP_API_BACKUP_BASE = "https://tmplistoss.lvyevtc.cn";
 const HMP_API_BASE = "https://hmplistoss.bgydook.cn";
+const TLMP_API_BASE = "https://tlmplistoss.bgydook.cn";
+const FILE_SOURCES = {
+  tmp: {
+    id: "tmp",
+    clientName: "TruckersMP",
+    baseUrl: TMP_API_BASE,
+    baseUrls: [TMP_API_BASE, TMP_API_BACKUP_BASE],
+    maxPaths: 500,
+  },
+  hmp: {
+    id: "hmp",
+    clientName: "HaulMP",
+    baseUrl: HMP_API_BASE,
+    baseUrls: [HMP_API_BASE],
+    maxPaths: 5000,
+  },
+  tlmp: {
+    id: "tlmp",
+    clientName: "TrucklineMP",
+    baseUrl: TLMP_API_BASE,
+    baseUrls: [TLMP_API_BASE],
+    maxPaths: 5000,
+  },
+};
+
+function getFileSource(value) {
+  return value === "hmp" || value === "tlmp" ? FILE_SOURCES[value] : FILE_SOURCES.tmp;
+}
 const CNB_REPO_SLUG = "BGYdook/TMP-Updata-app";
 const CNB_RELEASES_URL = `https://cnb.cool/${CNB_REPO_SLUG}/-/releases/latest`;
 const CNB_RELEASE_ORIGIN = "https://cnb.cool";
@@ -81,9 +109,9 @@ function showWindow() {
 function setupTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, "..", app.isPackaged ? "dist" : "public", "app-icon.png"));
   tray = new Tray(icon.resize({ width: 16, height: 16 }));
-  tray.setToolTip("TMP&HMP更新软件");
+  tray.setToolTip("联机插件更新软件");
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: "打开 TMP&HMP更新软件", click: showWindow },
+    { label: "打开 联机插件更新软件", click: showWindow },
     { type: "separator" },
     { label: "退出", click: () => { quitting = true; app.quit(); } },
   ]));
@@ -204,7 +232,7 @@ async function createWindow() {
     minHeight: 640,
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e1217" : "#f3f1ec",
-    title: "TMP&HMP更新软件",
+    title: "联机插件更新软件",
     icon: path.join(
       __dirname,
       "..",
@@ -315,8 +343,8 @@ async function registerAppProtocol() {
 
 ipcMain.handle("tmp:detect-install", async (event, options) => {
   assertTrustedSender(event);
-  const source = options?.source === "hmp" ? "hmp" : "tmp";
-  const result = await getTmpUpdate().detectInstallPath(source);
+  const source = getFileSource(options?.source);
+  const result = await getTmpUpdate().detectInstallPath(source.id);
   if (result.ok && result.installPath) trustInstallPath(result.installPath);
   return result;
 });
@@ -324,9 +352,9 @@ ipcMain.handle("tmp:detect-install", async (event, options) => {
 ipcMain.handle("tmp:choose-install", async (event, options) => {
   assertTrustedSender(event);
   if (!mainWindow) return { ok: false, message: "窗口尚未就绪" };
-  const isHmp = options?.source === "hmp";
+  const source = getFileSource(options?.source);
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: isHmp ? "选择 HaulMP 文件目录" : "选择 TruckersMP 的 installation 文件夹",
+    title: source.id === "tmp" ? "选择 TruckersMP 的 installation 文件夹" : `选择 ${source.clientName} 本地文件目录`,
     properties: ["openDirectory"],
     buttonLabel: "选择此目录",
   });
@@ -334,13 +362,13 @@ ipcMain.handle("tmp:choose-install", async (event, options) => {
     return { ok: false, cancelled: true, message: "未选择目录" };
   }
   try {
-    const installPath = await getTmpUpdate().validateInstallPath(result.filePaths[0], isHmp ? HMP_API_BASE : TMP_API_BASE);
+    const installPath = await getTmpUpdate().validateInstallPath(result.filePaths[0], source.baseUrl);
     trustInstallPath(installPath);
     return {
       ok: true,
       installPath,
       launcherConfig: "",
-      message: isHmp ? "已选择 HaulMP 文件目录" : "已选择 TruckersMP 安装目录",
+      message: `已选择 ${source.clientName} 本地文件目录`,
     };
   } catch (error) {
     return {
@@ -356,7 +384,8 @@ ipcMain.handle("tmp:scan", async (event, options) => {
     if (!options || typeof options !== "object")
       throw new Error("扫描参数无效");
     const installPath = requireTrustedInstallPath(options.installPath);
-    const baseUrl = options.source === "hmp" ? HMP_API_BASE : TMP_API_BASE;
+    const source = getFileSource(options.source);
+    const baseUrl = source.baseUrl;
     const result = await getTmpUpdate().scan({
       installPath,
       baseUrl,
@@ -367,7 +396,7 @@ ipcMain.handle("tmp:scan", async (event, options) => {
       const pending = result.files.filter((file) => file.state === "missing" || file.state === "outdated");
       const signature = pending.map((file) => `${file.filePath}:${file.md5}`).sort().join("|");
       if (signature && signature !== lastPendingSignature && mainWindow && !mainWindow.isVisible()) {
-        notify(`发现 ${options.source === "hmp" ? "HMP" : "TMP"} 更新`, `${pending.length} 个文件需要更新，点击查看。`);
+        notify(`发现 ${source.id.toUpperCase()} 更新`, `${pending.length} 个文件需要更新，点击查看。`);
       }
       lastPendingSignature = signature;
     }
@@ -405,7 +434,8 @@ ipcMain.handle("tmp:update", async (event, options) => {
     ) {
       throw new Error("更新参数无效");
     }
-    const maxPaths = options.source === "hmp" ? 5000 : 500;
+    const source = getFileSource(options.source);
+    const maxPaths = source.maxPaths;
     if (
       options.paths.length === 0 ||
       options.paths.length > maxPaths ||
@@ -414,12 +444,11 @@ ipcMain.handle("tmp:update", async (event, options) => {
       throw new Error("更新文件选择无效");
     }
     const installPath = requireTrustedInstallPath(options.installPath);
-    const isHmp = options.source === "hmp";
-    const baseUrl = isHmp ? HMP_API_BASE : TMP_API_BASE;
+    const baseUrl = source.baseUrl;
     const result = await getTmpUpdate().update({
       installPath,
       baseUrl,
-      baseUrls: isHmp ? [HMP_API_BASE] : [TMP_API_BASE, TMP_API_BACKUP_BASE],
+      baseUrls: source.baseUrls,
       paths: [...new Set(options.paths)],
       forceRepair: options.forceRepair === true,
     });
@@ -467,7 +496,7 @@ ipcMain.handle("tmp:restore-backup", async (event, options) => {
     return await getTmpUpdate().restoreBackup(
       installPath,
       String(options?.id || ""),
-      options?.source === "hmp" ? HMP_API_BASE : TMP_API_BASE,
+      getFileSource(options?.source).baseUrl,
     );
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
@@ -487,7 +516,7 @@ ipcMain.handle("tmp:cleanup-backups", async (event, installPath) => {
 ipcMain.handle("tmp:diagnose-network", async (event, options) => {
   assertTrustedSender(event);
   try {
-    return await getTmpUpdate().diagnose(options?.source === "hmp" ? HMP_API_BASE : TMP_API_BASE);
+    return await getTmpUpdate().diagnose(getFileSource(options?.source).baseUrl);
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
@@ -721,7 +750,8 @@ ipcMain.handle("tmp:open-external", async (event, value) => {
     (parsed.origin === "https://github.com" && (pathName === repoPath || pathName.startsWith(`${repoPath}/releases`))) ||
     (parsed.origin === CNB_RELEASE_ORIGIN && (pathName === repoPath || pathName.startsWith(`${repoPath}/-/releases`))) ||
     (parsed.origin === TMP_API_BASE && (pathName === "/docs" || pathName.startsWith("/docs/"))) ||
-    (parsed.origin === HMP_API_BASE && (pathName === "/docs" || pathName.startsWith("/docs/")))
+    (parsed.origin === HMP_API_BASE && (pathName === "/docs" || pathName.startsWith("/docs/"))) ||
+    (parsed.origin === TLMP_API_BASE && (pathName === "/docs" || pathName.startsWith("/docs/")))
   );
   if (!allowed) throw new Error("外部链接不在允许范围内");
   const target = parsed.toString();
@@ -747,6 +777,7 @@ if (gotLock) {
             target.origin === TMP_API_BASE ||
             target.origin === TMP_API_BACKUP_BASE ||
             target.origin === HMP_API_BASE ||
+            target.origin === TLMP_API_BASE ||
             target.origin === CNB_RELEASE_ORIGIN ||
             target.origin === CNB_CDN_ORIGIN ||
             target.origin === CNB_ASSET_ORIGIN ||
@@ -776,6 +807,13 @@ if (gotLock) {
         path.join(
           process.env.LOCALAPPDATA || path.join(app.getPath("appData"), "..", "Local"),
           "HaulMP",
+        ),
+      ],
+      tlmpInstallPaths: [
+        path.join(process.env.ProgramData || path.join(process.env.SystemDrive || "C:", "ProgramData"), "TrucklineMP"),
+        path.join(
+          process.env.LOCALAPPDATA || path.join(app.getPath("appData"), "..", "Local"),
+          "TrucklineMP",
         ),
       ],
       backupRoot: path.join(app.getPath("userData"), "backups"),

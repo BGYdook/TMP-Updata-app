@@ -1,3 +1,5 @@
+import type { ApiSource } from "./api";
+
 const DB_NAME = "tmp-sync-storage";
 const DB_VERSION = 1;
 const SETTINGS_STORE = "settings";
@@ -53,13 +55,13 @@ async function putValue(storeName: string, key: string, value: unknown): Promise
   }).finally(() => db.close());
 }
 
-export async function saveDirectoryHandle(handle: FileSystemDirectoryHandle): Promise<void> {
-  await putValue(SETTINGS_STORE, "directoryHandle", handle);
+export async function saveDirectoryHandle(handle: FileSystemDirectoryHandle, source: ApiSource = "tmp"): Promise<void> {
+  await putValue(SETTINGS_STORE, source === "tmp" ? "directoryHandle" : `directoryHandle:${source}`, handle);
 }
 
-export async function loadDirectoryHandle(): Promise<FileSystemDirectoryHandle | null> {
+export async function loadDirectoryHandle(source: ApiSource = "tmp"): Promise<FileSystemDirectoryHandle | null> {
   try {
-    return (await getValue<FileSystemDirectoryHandle>(SETTINGS_STORE, "directoryHandle")) ?? null;
+    return (await getValue<FileSystemDirectoryHandle>(SETTINGS_STORE, source === "tmp" ? "directoryHandle" : `directoryHandle:${source}`)) ?? null;
   } catch {
     return null;
   }

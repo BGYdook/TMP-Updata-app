@@ -56,7 +56,7 @@ export async function downloadAndInstall(
 ): Promise<void> {
   const pathParts = file.filePath.replaceAll("\\", "/").split("/").filter(Boolean);
   const fileName = pathParts.at(-1)!;
-  const parent = await ensureParentDirectories(root, file.filePath);
+  const parent = await ensureParentDirectories(root, file.filePath, new URL(downloadUrl).origin);
   const temporaryName = `.${fileName}.tmpup.part`;
   const backupName = `.${fileName}.tmpup.bak`;
   let temporaryHandle: FileSystemFileHandle;

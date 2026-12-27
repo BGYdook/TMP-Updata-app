@@ -1,8 +1,10 @@
-# TMP&HMP更新软件 API
+# 联机插件更新软件 API
 
-软件使用公开的 TMP File Mirror 与 HaulMP File Mirror 服务获取文件清单和文件内容。
+软件使用公开的 TMP、HMP 和 TLMP 镜像服务获取文件清单和文件内容。
 
 HMP 文件使用独立的 HaulMP File Mirror 服务。其清单地址为 `https://hmplistoss.bgydook.cn/api/hmp/files`，下载地址为 `https://hmplistoss.bgydook.cn/files/{filePath}?v={sha256}`。HMP 清单中的 `md5` 字段实际为 SHA-256，客户端会按 64 位校验值计算和验证。
+
+TLMP 更新源配置为 `https://tlmplistoss.bgydook.cn`，清单路径配置为 `/api/tlmp/files`。客户端使用清单中的 `downloadUrl`，缺省时拼接 `/files/{filePath}?v={md5}`，并按校验值长度选择 MD5 或 SHA-256。TLMP 清单中的 `/TrucklineMP/` 是服务端目录前缀，本地安装目录直接选择 `TrucklineMP` 文件夹，扫描、安装和备份恢复时移除此首层前缀。
 
 ## 基础地址
 

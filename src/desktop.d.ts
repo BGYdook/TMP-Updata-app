@@ -1,4 +1,5 @@
 import type { SyncItem } from "./types";
+import type { ApiSource } from "./lib/api";
 
 declare global {
   interface DesktopDetectionResult {
@@ -84,19 +85,19 @@ declare global {
 
   interface TmpDesktopApi {
     isDesktop: true;
-    detectInstallPath(options?: { source?: "tmp" | "hmp" }): Promise<DesktopDetectionResult>;
-    chooseInstallPath(options?: { source?: "tmp" | "hmp" }): Promise<DesktopDetectionResult>;
+    detectInstallPath(options?: { source?: ApiSource }): Promise<DesktopDetectionResult>;
+    chooseInstallPath(options?: { source?: ApiSource }): Promise<DesktopDetectionResult>;
     scan(options: {
       installPath: string;
       baseUrl: string;
-      source?: "tmp" | "hmp";
+      source?: ApiSource;
       force?: boolean;
     }): Promise<DesktopScanResult>;
     update(options: {
       installPath: string;
       baseUrl: string;
       baseUrls?: string[];
-      source?: "tmp" | "hmp";
+      source?: ApiSource;
       paths: string[];
       forceRepair?: boolean;
     }): Promise<DesktopUpdateResult>;
@@ -104,9 +105,9 @@ declare global {
     pauseUpdate(): Promise<{ ok: boolean; paused: boolean }>;
     resumeUpdate(): Promise<{ ok: boolean; paused: boolean }>;
     listBackups(installPath: string): Promise<{ ok: boolean; backups: DesktopBackup[] }>;
-    restoreBackup(options: { installPath: string; id: string; source?: "tmp" | "hmp" }): Promise<{ ok: boolean; filePath?: string; message: string }>;
+    restoreBackup(options: { installPath: string; id: string; source?: ApiSource }): Promise<{ ok: boolean; filePath?: string; message: string }>;
     cleanupBackups(installPath: string): Promise<{ ok: boolean; removed?: number; remaining?: number; message?: string }>;
-    diagnoseNetwork(options?: { source?: "tmp" | "hmp" }): Promise<DesktopNetworkDiagnostic>;
+    diagnoseNetwork(options?: { source?: ApiSource }): Promise<DesktopNetworkDiagnostic>;
     getBackgroundMode(): Promise<{ backgroundMode: boolean }>;
     setBackgroundMode(enabled: boolean): Promise<{ backgroundMode: boolean }>;
     exportDiagnostics(snapshot: {

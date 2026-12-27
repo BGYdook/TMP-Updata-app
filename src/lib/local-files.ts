@@ -1,4 +1,4 @@
-import { normalizeRemotePath } from "./api";
+import { DEFAULT_API_BASE, localFilePath, normalizeRemotePath } from "./api";
 
 export async function ensurePermission(
   handle: FileSystemDirectoryHandle,
@@ -18,8 +18,9 @@ export async function ensurePermission(
 export async function resolveFileHandle(
   root: FileSystemDirectoryHandle,
   remotePath: string,
+  baseUrl = DEFAULT_API_BASE,
 ): Promise<FileSystemFileHandle | null> {
-  const parts = normalizeRemotePath(remotePath).split("/");
+  const parts = normalizeRemotePath(localFilePath(baseUrl, remotePath)).split("/");
   let directory = root;
 
   try {
@@ -36,8 +37,9 @@ export async function resolveFileHandle(
 export async function ensureParentDirectories(
   root: FileSystemDirectoryHandle,
   remotePath: string,
+  baseUrl = DEFAULT_API_BASE,
 ): Promise<FileSystemDirectoryHandle> {
-  const parts = normalizeRemotePath(remotePath).split("/");
+  const parts = normalizeRemotePath(localFilePath(baseUrl, remotePath)).split("/");
   let directory = root;
   for (const part of parts.slice(0, -1)) {
     directory = await directory.getDirectoryHandle(part, { create: true });

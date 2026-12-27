@@ -1,8 +1,8 @@
 {
   "name": "tmp-file-mirror",
   "private": true,
-  "version": "1.4.1",
-  "description": "TMP&HMP 文件更新软件",
+  "version": "1.5.0",
+  "description": "联机插件更新软件",
   "author": "BGYdook",
   "type": "module",
   "main": "electron/bootstrap.cjs",
@@ -17,6 +17,7 @@
     "smoke:download": "node scripts/smoke-download.mjs",
     "smoke:ui": "node scripts/smoke-ui.mjs",
     "smoke:native": "node scripts/smoke-native.mjs",
+    "smoke:tlmp": "node scripts/smoke-tlmp.mjs",
     "smoke:app-update": "node scripts/smoke-app-update.mjs",
     "smoke:desktop": "node scripts/smoke-desktop.mjs",
     "smoke:theme": "node scripts/smoke-theme.mjs",
